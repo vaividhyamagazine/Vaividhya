@@ -301,7 +301,7 @@
           <div class="flex items-center gap-4 p-3.5 rounded-2xl bg-stone-50 dark:bg-slate-900 border border-stone-200 dark:border-slate-700">
             <img id="reg-photo-preview" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80" alt="ફોટો" class="w-16 h-16 rounded-full object-cover border-2 border-[#0d9488] shrink-0" />
             <div class="flex-1 space-y-1.5">
-              <label class="block text-xs font-bold text-[#0f766e] dark:text-teal-300">તમારો ગોળ પ્રોફાઇલ ફોટો અપલોડ કરો *</label>
+              <label class="block text-xs font-bold text-[#0f766e] dark:text-teal-300">તમારો પ્રોફાઇલ ફોટો અપલોડ કરો *</label>
               <input type="file" id="reg-photo-file" accept="image/*" onchange="onRegPhotoChange(event)" class="block w-full text-xs text-stone-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#0f766e] file:text-white" />
             </div>
           </div>
@@ -698,7 +698,7 @@
               </div>
             </div>
 
-            <div class="p-3.5 rounded-2xl bg-teal-50/60 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-800/60 space-y-1.5">
+            <div class="p-3.5 rounded-2xl bg-teal-50/60 dark:bg-teal-950/30 border border-teal-200/70 dark:border-slate-800/60 space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <label for="adm-ch-deadline" class="text-xs font-bold text-[#0f766e] dark:text-teal-300">⏳ ચેલેન્જ ટાઈમર (સમાપ્તિ તારીખ અને સમય)</label>
                 <button type="button" onclick="setDefaultChallengeDeadline()" class="text-[11px] font-bold text-[#ea580c] hover:underline">૭ દિવસ સેટ કરો</button>
@@ -1209,6 +1209,29 @@
       return JSON.parse(JSON.stringify(obj));
     }
 
+    function extractIssuesArray(rawIssues) {
+      if (Array.isArray(rawIssues)) {
+        return rawIssues.filter(function(item) { return item && typeof item === "object"; });
+      }
+      if (rawIssues && typeof rawIssues === "object") {
+        return Object.keys(rawIssues)
+          .sort(function(a, b) { return Number(a) - Number(b); })
+          .map(function(k) { return rawIssues[k]; })
+          .filter(function(item) { return item && typeof item === "object"; });
+      }
+      return [];
+    }
+
+    function normalizeIssueItem(iss, idx, fallbackPrefix) {
+      var copy = Object.assign({}, iss);
+      if (!copy.id) copy.id = (fallbackPrefix || "iss") + "-" + idx;
+      if (!copy.title) copy.title = "વૈવિધ્ય અંક " + (idx + 1);
+      if (!copy.date) copy.date = "વૈવિધ્ય મેગેઝિન";
+      if (!copy.description) copy.description = copy.title;
+      if (!copy.coverUrl) copy.coverUrl = "https://placehold.co/500x680/0f766e/ffffff?text=Vaividhya";
+      return copy;
+    }
+
     function loadPrefs() {
       try {
         var raw = localStorage.getItem(PREF_KEY);
@@ -1245,6 +1268,9 @@
       if (!d || typeof d !== "object") return cloneObj(defaultCloudData);
       var savedSocial = d.socialLinks || {};
       var savedCh = d.challenge || {};
+      var parsedIssues = extractIssuesArray(d.issues).map(function(item, idx) {
+        return normalizeIssueItem(item, idx, "iss");
+      });
       return {
         socialLinks: {
           instagram: (savedSocial.instagram && savedSocial.instagram !== "https://www.instagram.com/") ? savedSocial.instagram : defaultCloudData.socialLinks.instagram,
@@ -1252,10 +1278,10 @@
           whatsapp: (savedSocial.whatsapp && savedSocial.whatsapp !== "https://chat.whatsapp.com/") ? savedSocial.whatsapp : defaultCloudData.socialLinks.whatsapp
         },
         authors: (Array.isArray(d.authors) && d.authors.length > 0)
-          ? d.authors.map(function(a) { return Object.assign({}, a, { blueTick: a.blueTick === true }); })
+          ? d.authors.filter(Boolean).map(function(a) { return Object.assign({}, a, { blueTick: a.blueTick === true }); })
           : cloneObj(defaultCloudData.authors),
-        issues: (Array.isArray(d.issues) && d.issues.length > 0) ? d.issues : cloneObj(defaultCloudData.issues),
-        posts: (Array.isArray(d.posts) && d.posts.length > 0) ? d.posts : cloneObj(defaultCloudData.posts),
+        issues: parsedIssues.length > 0 ? parsedIssues : cloneObj(defaultCloudData.issues),
+        posts: (Array.isArray(d.posts) && d.posts.length > 0) ? d.posts.filter(Boolean) : cloneObj(defaultCloudData.posts),
         drafts: Array.isArray(d.drafts) ? d.drafts : [],
         messages: Array.isArray(d.messages) ? d.messages : cloneObj(defaultCloudData.messages),
         challenge: {
@@ -1293,7 +1319,6 @@
     var isReaderFullSize = false;
     var challengeTimerInterval = null;
 
-    // ==================== SAFE MULTI-COLLECTION FIREBASE SYNC ====================
     var fbAuth = null;
     var db = null;
     var liveDocRef = null;
@@ -1303,13 +1328,14 @@
     var FALLBACK_COLLECTIONS = [
       "vaividhya_app_v3",
       "vaividhya_app_v2",
-      "vaividhya_app"
+      "vaividhya_app",
+      "vaividhya_app_v1"
     ];
 
     function hasRealData(d) {
       if (!d || typeof d !== "object") return false;
       var hasAuthors = Array.isArray(d.authors) && d.authors.length > 0;
-      var hasIssues = Array.isArray(d.issues) && d.issues.length > 0;
+      var hasIssues = extractIssuesArray(d.issues).length > 0;
       var hasPosts = Array.isArray(d.posts) && d.posts.length > 0;
       return hasAuthors || hasIssues || hasPosts;
     }
@@ -1321,15 +1347,16 @@
       var savedCh = incoming.challenge || {};
 
       var mergedAuthors = (Array.isArray(incoming.authors) && incoming.authors.length > 0)
-        ? incoming.authors.map(function(a) { return Object.assign({}, a, { blueTick: a.blueTick === true }); })
+        ? incoming.authors.filter(Boolean).map(function(a) { return Object.assign({}, a, { blueTick: a.blueTick === true }); })
         : base.authors;
 
-      var mergedIssues = (Array.isArray(incoming.issues) && incoming.issues.length > 0)
-        ? incoming.issues
-        : base.issues;
+      var incomingIssues = extractIssuesArray(incoming.issues).map(function(item, idx) {
+        return normalizeIssueItem(item, idx, "iss");
+      });
+      var mergedIssues = incomingIssues.length > 0 ? incomingIssues : base.issues;
 
       var mergedPosts = (Array.isArray(incoming.posts) && incoming.posts.length > 0)
-        ? incoming.posts
+        ? incoming.posts.filter(Boolean)
         : base.posts;
 
       return {
@@ -1354,6 +1381,39 @@
         quoteTemplates: (Array.isArray(incoming.quoteTemplates) && incoming.quoteTemplates.length > 0) ? incoming.quoteTemplates : base.quoteTemplates,
         passwordRequests: Array.isArray(incoming.passwordRequests) ? incoming.passwordRequests : (base.passwordRequests || [])
       };
+    }
+
+    function loadIssuesFromAllCollections(collections, callback) {
+      var collectedIssues = [];
+      var seenKeys = {};
+      var i = 0;
+
+      function next() {
+        if (i >= collections.length) {
+          callback(collectedIssues);
+          return;
+        }
+        var colName = collections[i++];
+        if (!db) return next();
+        db.collection(colName).doc("shared_state").get().then(function(snap) {
+          if (snap.exists) {
+            var data = snap.data() || {};
+            var list = extractIssuesArray(data.issues);
+            list.forEach(function(iss, idx) {
+              var normalized = normalizeIssueItem(iss, idx, colName + "-iss");
+              var key = (normalized.title || "") + "::" + (normalized.date || "") + "::" + idx;
+              if (!seenKeys[key]) {
+                seenKeys[key] = true;
+                collectedIssues.push(normalized);
+              }
+            });
+          }
+          next();
+        }).catch(function() {
+          next();
+        });
+      }
+      next();
     }
 
     function attachLiveListener(colName) {
@@ -1385,25 +1445,31 @@
       });
     }
 
-    function findExistingCollectionAndListen(index) {
+    function findExistingCollectionAndListen(index, primaryColFound) {
       if (index >= FALLBACK_COLLECTIONS.length) {
-        attachLiveListener("vaividhya_app_v3");
+        var targetCol = primaryColFound || "vaividhya_app_v3";
+        loadIssuesFromAllCollections(FALLBACK_COLLECTIONS, function(allFoundIssues) {
+          if (allFoundIssues.length > 0) {
+            cloudData.issues = allFoundIssues;
+            saveLocalCloudBackup();
+          }
+          hasLoadedCloudOnce = true;
+          refreshUI();
+          checkUrlParams();
+          attachLiveListener(targetCol);
+        });
         return;
       }
+
       var colName = FALLBACK_COLLECTIONS[index];
       db.collection(colName).doc("shared_state").get().then(function(snap) {
         if (snap.exists && hasRealData(snap.data())) {
           cloudData = mergeSafeCloudData(snap.data(), cloudData);
-          hasLoadedCloudOnce = true;
-          saveLocalCloudBackup();
-          refreshUI();
-          checkUrlParams();
-          attachLiveListener(colName);
-        } else {
-          findExistingCollectionAndListen(index + 1);
+          if (!primaryColFound) primaryColFound = colName;
         }
+        findExistingCollectionAndListen(index + 1, primaryColFound);
       }).catch(function() {
-        findExistingCollectionAndListen(index + 1);
+        findExistingCollectionAndListen(index + 1, primaryColFound);
       });
     }
 
@@ -1425,7 +1491,7 @@
         fbAuth = firebase.auth();
         db = firebase.firestore();
 
-        findExistingCollectionAndListen(0);
+        findExistingCollectionAndListen(0, null);
       } catch (e) {
         refreshUI();
       }
@@ -1764,19 +1830,23 @@
     }
 
     function renderHome() {
-      var latest = cloudData.issues[0];
+      var validIssues = extractIssuesArray(cloudData.issues).map(function(item, idx) {
+        return normalizeIssueItem(item, idx, "iss");
+      });
+      cloudData.issues = validIssues;
+      var latest = validIssues[0];
       var featuredBox = document.getElementById("home-featured-issue");
 
       if (latest && featuredBox) {
         featuredBox.innerHTML =
           '<div class="bg-white dark:bg-[#151C28] rounded-3xl p-5 sm:p-8 border border-stone-200/80 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-center gap-6">' +
-            '<img src="' + latest.coverUrl + '" alt="' + escapeHtml(latest.title) + '" onerror="this.src=\'https://placehold.co/500x680/0f766e/ffffff?text=Vaividhya\'" class="w-44 sm:w-52 aspect-[3/4] object-cover rounded-2xl shadow-md shrink-0 cursor-pointer" onclick="openIssueReader(\'' + latest.id + '\')" />' +
+            '<img src="' + latest.coverUrl + '" alt="' + escapeHtml(latest.title) + '" onerror="this.src=\'https://placehold.co/500x680/0f766e/ffffff?text=Vaividhya\'" class="w-44 sm:w-52 aspect-[3/4] object-cover rounded-2xl shadow-md shrink-0 cursor-pointer" onclick="openIssueReader(\'' + escapeHtml(latest.id) + '\')" />' +
             '<div class="space-y-3 text-center sm:text-left flex-1">' +
               '<span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-orange-500/15 text-[#ea580c] dark:text-orange-300">✨ નવીનતમ અંક • ' + escapeHtml(latest.date) + '</span>' +
               '<h2 class="font-serif text-2xl sm:text-3xl font-bold leading-snug">' + escapeHtml(latest.title) + '</h2>' +
               '<p class="text-xs sm:text-sm text-stone-600 dark:text-slate-300 leading-relaxed">' + escapeHtml(latest.description) + '</p>' +
               '<div class="pt-2 flex flex-wrap justify-center sm:justify-start gap-3">' +
-                '<button type="button" onclick="openIssueReader(\'' + latest.id + '\')" class="px-6 py-2.5 rounded-full bg-[#0f766e] hover:bg-brand-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-all">અંક વાંચો (PDF)</button>' +
+                '<button type="button" onclick="openIssueReader(\'' + escapeHtml(latest.id) + '\')" class="px-6 py-2.5 rounded-full bg-[#0f766e] hover:bg-brand-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-all">અંક વાંચો (PDF)</button>' +
                 '<button type="button" onclick="switchTab(\'creations\')" class="px-5 py-2.5 rounded-full bg-stone-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold hover:bg-stone-200 dark:hover:bg-slate-700 transition-all">રચનાઓ જુઓ</button>' +
               '</div>' +
             '</div>' +
@@ -1855,10 +1925,10 @@
         return renderVerticalBookCard(p, { showAuthor: true, compact: false });
       }).join("");
 
-      document.getElementById("home-issues-row").innerHTML = cloudData.issues.slice(0, 3).map(function(iss) {
-        return '<div onclick="openIssueReader(\'' + iss.id + '\')" class="bg-white dark:bg-[#151C28] rounded-2xl overflow-hidden border border-stone-200/80 dark:border-slate-800 shadow-sm cursor-pointer group">' +
+      document.getElementById("home-issues-row").innerHTML = validIssues.slice(0, 3).map(function(iss) {
+        return '<div onclick="openIssueReader(\'' + escapeHtml(iss.id) + '\')" class="bg-white dark:bg-[#151C28] rounded-2xl overflow-hidden border border-stone-200/80 dark:border-slate-800 shadow-sm cursor-pointer group">' +
           '<div class="aspect-[3/4] overflow-hidden bg-stone-200 dark:bg-slate-800">' +
-            '<img src="' + iss.coverUrl + '" alt="' + escapeHtml(iss.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />' +
+            '<img src="' + iss.coverUrl + '" onerror="this.src=\'https://placehold.co/500x680/0f766e/ffffff?text=Vaividhya\'" alt="' + escapeHtml(iss.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />' +
           '</div>' +
           '<div class="p-3">' +
             '<p class="text-[10px] text-[#0f766e] dark:text-teal-300 font-semibold">' + escapeHtml(iss.date) + '</p>' +
@@ -1899,11 +1969,15 @@
 
     // ==================== 2. MAGAZINE & FULL-SIZE READER ====================
     function renderMagazine() {
-      document.getElementById("magazine-total-badge").textContent = cloudData.issues.length + " અંક";
-      document.getElementById("magazine-grid").innerHTML = cloudData.issues.map(function(iss) {
+      var validIssues = extractIssuesArray(cloudData.issues).map(function(item, idx) {
+        return normalizeIssueItem(item, idx, "iss");
+      });
+      cloudData.issues = validIssues;
+      document.getElementById("magazine-total-badge").textContent = validIssues.length + " અંક";
+      document.getElementById("magazine-grid").innerHTML = validIssues.map(function(iss) {
         return '<article class="bg-white dark:bg-[#151C28] rounded-3xl overflow-hidden border border-stone-200/80 dark:border-slate-800 shadow-sm flex flex-col">' +
-          '<div onclick="openIssueReader(\'' + iss.id + '\')" class="relative aspect-[3/4] overflow-hidden cursor-pointer group bg-stone-200 dark:bg-slate-800">' +
-            '<img src="' + iss.coverUrl + '" alt="' + escapeHtml(iss.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />' +
+          '<div onclick="openIssueReader(\'' + escapeHtml(iss.id) + '\')" class="relative aspect-[3/4] overflow-hidden cursor-pointer group bg-stone-200 dark:bg-slate-800">' +
+            '<img src="' + iss.coverUrl + '" onerror="this.src=\'https://placehold.co/500x680/0f766e/ffffff?text=Vaividhya\'" alt="' + escapeHtml(iss.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />' +
             '<div class="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent flex flex-col justify-end p-5 text-white">' +
               '<span class="text-xs text-teal-300 font-semibold">' + escapeHtml(iss.date) + '</span>' +
               '<h3 class="font-serif text-xl font-bold mt-0.5">' + escapeHtml(iss.title) + '</h3>' +
@@ -1911,7 +1985,7 @@
           '</div>' +
           '<div class="p-5 flex-1 flex flex-col justify-between space-y-4">' +
             '<p class="text-xs sm:text-sm text-stone-600 dark:text-slate-300 line-clamp-3">' + escapeHtml(iss.description) + '</p>' +
-            '<button type="button" onclick="openIssueReader(\'' + iss.id + '\')" class="w-full py-2.5 rounded-full bg-[#0f766e] hover:bg-brand-800 text-white text-xs sm:text-sm font-bold transition-all">અંક વાંચો (PDF)</button>' +
+            '<button type="button" onclick="openIssueReader(\'' + escapeHtml(iss.id) + '\')" class="w-full py-2.5 rounded-full bg-[#0f766e] hover:bg-brand-800 text-white text-xs sm:text-sm font-bold transition-all">અંક વાંચો (PDF)</button>' +
           '</div>' +
         '</article>';
       }).join("");
@@ -2036,4 +2110,1531 @@
 
       var list = document.getElementById("creations-list");
       list.innerHTML = filtered.length
-        ? filtered.map(function(p) { return renderVerticalBookCard(p, { showAuthor: true, compact: false });
+        ? filtered.map(function(p) { return renderVerticalBookCard(p, { showAuthor: true, compact: false }); }).join("")
+        : '<div class="col-span-full text-center py-12 text-stone-400">આ વિભાગમાં કોઈ રચના મળી નથી.</div>';
+    }
+
+    function toggleLike(id) {
+      var p = cloudData.posts.find(function(x) { return x.id === id; });
+      if (!p) return;
+      var idx = prefs.likedIds.indexOf(id);
+      if (idx > -1) {
+        prefs.likedIds.splice(idx, 1);
+        p.likes = Math.max(0, (p.likes || 0) - 1);
+      } else {
+        prefs.likedIds.push(id);
+        p.likes = (p.likes || 0) + 1;
+      }
+      savePrefs();
+      refreshUI();
+      var detailModal = document.getElementById("modal-creation-detail");
+      if (detailModal && !detailModal.classList.contains("hidden")) {
+        openCreationModal(id, activeNovelChapterIndex);
+      }
+      syncToCloud();
+    }
+
+    function rateCreation(postId, stars) {
+      var p = cloudData.posts.find(function(x) { return x.id === postId; });
+      if (!p) return;
+      prefs.ratedPosts = prefs.ratedPosts || {};
+      var prev = prefs.ratedPosts[postId] || 0;
+      if (prev > 0) {
+        p.ratingSum = Math.max(0, (p.ratingSum || 0) - prev) + stars;
+      } else {
+        p.ratingSum = (p.ratingSum || 0) + stars;
+        p.ratingCount = (p.ratingCount || 0) + 1;
+      }
+      prefs.ratedPosts[postId] = stars;
+      savePrefs();
+      openCreationModal(postId, activeNovelChapterIndex);
+      refreshUI();
+      showToast("તમે " + stars + " સ્ટાર રેટિંગ આપ્યું!", "success");
+      syncToCloud();
+    }
+
+    function toggleFollow(authorId) {
+      var a = cloudData.authors.find(function(x) { return x.id === authorId; });
+      if (!a) return;
+      var idx = prefs.followedIds.indexOf(authorId);
+      if (idx > -1) {
+        prefs.followedIds.splice(idx, 1);
+        a.followers = Math.max(0, (a.followers || 0) - 1);
+      } else {
+        prefs.followedIds.push(authorId);
+        a.followers = (a.followers || 0) + 1;
+        showToast(a.name + " ને ફોલો કર્યા!", "success");
+      }
+      savePrefs();
+      refreshUI();
+      syncToCloud();
+    }
+
+    function openShareModal(title, text, url) {
+      currentShareData = { title: title, text: text, url: url };
+      document.getElementById("share-modal-title").textContent = title;
+      document.getElementById("share-modal-text").textContent = text;
+      document.getElementById("share-modal-url").value = url;
+
+      var fullMsg = encodeURIComponent(text + "\n" + url);
+      var encUrl = encodeURIComponent(url);
+      var encText = encodeURIComponent(text);
+
+      document.getElementById("share-btn-wa").href = "https://api.whatsapp.com/send?text=" + fullMsg;
+      document.getElementById("share-btn-tg").href = "https://t.me/share/url?url=" + encUrl + "&text=" + encText;
+      document.getElementById("share-btn-fb").href = "https://www.facebook.com/sharer/sharer.php?u=" + encUrl;
+      openModal("modal-social-share");
+    }
+
+    function shareCreation(id) {
+      var p = cloudData.posts.find(function(x) { return x.id === id; });
+      if (!p) return;
+      var a = cloudData.authors.find(function(x) { return x.id === p.authorId; });
+      var authorName = a ? a.name : "વૈવિધ્ય લેખક";
+      var url = buildPostShareUrl(p.id);
+      var excerpt = (p.content || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      var shareText = '📖 "' + p.title + '" (' + p.category + ') — લેખક: ' + authorName + '\n' + (excerpt ? '"' + excerpt + '..."\n' : '') + 'વૈવિધ્ય પર સંપૂર્ણ વાંચો:';
+      openShareModal("રચના શેર કરો", shareText, url);
+    }
+
+    function openInviteFriendsModal() {
+      var baseUrl = window.location.href.split("?")[0].split("#")[0];
+      openShareModal("મિત્રોને વૈવિધ્યમાં આમંત્રિત કરો", "📚 વૈવિધ્ય - સાહિત્ય, સંસ્કૃતિ અને જીવનનો ત્રિવેણી સંગમ! ગુજરાતી નવલકથા, કવિતા, વાર્તા અને ઈ-મેગેઝિન વાંચવા જોડાઓ:", baseUrl);
+    }
+
+    function shareViaInstagram() {
+      copyToClipboard(currentShareData.text + "\n" + currentShareData.url);
+      showToast("રચના અને લિંક કોપી થઈ ગઈ છે! Instagram પર પેસ્ટ કરો.", "success");
+      window.open("https://www.instagram.com/", "_blank", "noopener,noreferrer");
+    }
+
+    function copyShareModalLink() {
+      copyToClipboard(currentShareData.text + "\n" + currentShareData.url);
+      showToast("રચનાની વિગત અને લિંક કોપી થઈ ગઈ છે!", "success");
+    }
+
+    function openCreationModal(id, chapterIdx) {
+      chapterIdx = chapterIdx || 0;
+      var p = cloudData.posts.find(function(x) { return x.id === id; });
+      if (!p) return;
+
+      var vKey = "v_seen_" + id;
+      if (!sessionStorage.getItem(vKey)) {
+        sessionStorage.setItem(vKey, "1");
+        p.views = (p.views || 0) + 1;
+        syncToCloud();
+      }
+
+      var a = cloudData.authors.find(function(x) { return x.id === p.authorId; }) || { id: "", name: "લેખક", avatar: "", verified: false, blueTick: false };
+      var liked = prefs.likedIds.indexOf(p.id) > -1;
+      var myStar = (prefs.ratedPosts || {})[p.id] || 0;
+      var avgRating = getPostAvgRating(p);
+      var isNovel = p.category === "નવલકથા" && Array.isArray(p.chapters) && p.chapters.length > 0;
+      var isFollowing = prefs.followedIds.indexOf(a.id) > -1;
+
+      activeNovelChapterIndex = Math.max(0, Math.min(chapterIdx, isNovel ? p.chapters.length - 1 : 0));
+
+      var readingHtml = "";
+      if (isNovel) {
+        var ch = p.chapters[activeNovelChapterIndex];
+        readingHtml =
+          '<div class="space-y-4">' +
+            '<div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">' +
+              p.chapters.map(function(c, idx) {
+                return '<button type="button" onclick="openCreationModal(\'' + p.id + '\', ' + idx + ')" class="px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition-all ' + (idx === activeNovelChapterIndex ? 'bg-purple-700 text-white shadow' : 'bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300') + '">ભાગ ' + (idx + 1) + '</button>';
+              }).join("") +
+            '</div>' +
+            '<div class="p-4 sm:p-6 rounded-2xl bg-stone-50 dark:bg-slate-900/80 border border-stone-200 dark:border-slate-800 space-y-3">' +
+              '<h3 class="font-serif text-lg sm:text-xl font-bold text-purple-700 dark:text-purple-300">' + escapeHtml(ch.partTitle) + '</h3>' +
+              (ch.imageUrl ? '<img src="' + ch.imageUrl + '" class="w-full max-h-64 object-cover rounded-2xl" />' : '') +
+              '<p class="text-sm sm:text-base whitespace-pre-line leading-relaxed">' + escapeHtml(ch.content) + '</p>' +
+            '</div>' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<button type="button" ' + (activeNovelChapterIndex === 0 ? 'disabled' : '') + ' onclick="openCreationModal(\'' + p.id + '\', ' + (activeNovelChapterIndex - 1) + ')" class="px-4 py-2 rounded-xl text-xs font-bold bg-stone-100 dark:bg-slate-800 disabled:opacity-40">← અગાઉનો ભાગ</button>' +
+              '<span class="text-xs font-semibold text-stone-400">ભાગ ' + (activeNovelChapterIndex + 1) + ' / ' + p.chapters.length + '</span>' +
+              '<button type="button" ' + (activeNovelChapterIndex >= p.chapters.length - 1 ? 'disabled' : '') + ' onclick="openCreationModal(\'' + p.id + '\', ' + (activeNovelChapterIndex + 1) + ')" class="px-4 py-2 rounded-xl text-xs font-bold bg-purple-700 text-white disabled:opacity-40">આગળનો ભાગ →</button>' +
+            '</div>' +
+          '</div>';
+      } else {
+        readingHtml =
+          (p.imageUrl ? '<img src="' + p.imageUrl + '" class="w-full max-h-80 object-contain mx-auto rounded-2xl bg-stone-50 dark:bg-slate-900" />' : '') +
+          '<p class="text-sm sm:text-base whitespace-pre-line leading-relaxed ' + (p.category === 'કવિતા' ? 'font-serif bg-stone-50 dark:bg-slate-900 p-5 rounded-2xl' : '') + '">' + escapeHtml(p.content) + '</p>';
+      }
+
+      var loggedUser = getLoggedAuthor();
+      document.getElementById("creation-detail-body").innerHTML =
+        '<div class="flex items-center justify-between border-b border-stone-200 dark:border-slate-700 pb-3 gap-2">' +
+          '<div onclick="closeModal(\'modal-creation-detail\'); openPublicAuthorProfile(\'' + a.id + '\')" class="flex items-center gap-2.5 cursor-pointer group min-w-0">' +
+            '<img src="' + a.avatar + '" class="w-10 h-10 rounded-full object-cover shrink-0" />' +
+            '<div class="min-w-0">' +
+              '<div class="flex items-center gap-1">' +
+                '<h4 class="font-bold text-sm truncate group-hover:text-[#0f766e] dark:group-hover:text-teal-300">' + escapeHtml(a.name) + '</h4>' +
+                getBlueTickHtml(hasAuthorBlueTick(a)) +
+              '</div>' +
+              '<p class="text-[11px] text-stone-400 truncate">' + p.category + ' • #' + escapeHtml(p.genre || "સાહિત્ય") + ' • ' + p.createdAt + '</p>' +
+            '</div>' +
+          '</div>' +
+          '<div class="flex items-center gap-1.5 shrink-0">' +
+            '<button type="button" onclick="toggleFollow(\'' + a.id + '\')" class="px-2.5 py-1 rounded-full text-[11px] font-bold ' + (isFollowing ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-[#0f766e] text-white') + '">' + (isFollowing ? 'ફોલોઇંગ ✓' : '+ ફોલો') + '</button>' +
+            '<button type="button" onclick="closeModal(\'modal-creation-detail\')" class="p-1.5 rounded-lg text-stone-400">✕</button>' +
+          '</div>' +
+        '</div>' +
+        '<h2 class="font-serif text-2xl font-bold">' + escapeHtml(p.title) + '</h2>' +
+        readingHtml +
+        '<div class="p-4 rounded-2xl bg-stone-50 dark:bg-slate-900 border border-stone-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+          '<div class="flex items-center gap-2">' +
+            '<button type="button" onclick="toggleLike(\'' + p.id + '\')" class="px-4 py-2 rounded-full text-xs font-bold ' + (liked ? 'bg-rose-500/15 text-rose-600' : 'bg-white dark:bg-slate-800 border border-stone-200 dark:border-slate-700') + '">' + (liked ? '❤️' : '🤍') + ' ' + (p.likes || 0) + '</button>' +
+            '<button type="button" onclick="shareCreation(\'' + p.id + '\')" class="px-4 py-2 rounded-full text-xs font-bold bg-[#0f766e] text-white hover:bg-brand-800 transition">શેર કરો</button>' +
+          '</div>' +
+          '<div class="flex items-center gap-2">' +
+            '<span class="text-xs font-semibold text-stone-500">રેટિંગ (' + avgRating + ' ★):</span>' +
+            '<div class="flex items-center gap-0.5">' +
+              [1, 2, 3, 4, 5].map(function(st) {
+                return '<button type="button" onclick="rateCreation(\'' + p.id + '\', ' + st + ')" class="text-lg transition-transform hover:scale-125 ' + (st <= myStar ? 'text-amber-400' : 'text-stone-300 dark:text-slate-600') + '">★</button>';
+              }).join("") +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="border-t border-stone-200 dark:border-slate-700 pt-4 space-y-3">' +
+          '<h4 class="font-serif font-bold">પ્રતિભાવ (' + (p.comments || []).length + ')</h4>' +
+          '<form onsubmit="addComment(event, \'' + p.id + '\')" class="flex flex-col sm:flex-row gap-2">' +
+            '<input type="text" id="cm-user" required placeholder="તમારું નામ" value="' + (loggedUser ? escapeHtml(loggedUser.name) : '') + '" class="sm:w-1/3 px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs" />' +
+            '<input type="text" id="cm-text" required placeholder="તમારો પ્રતિભાવ લખો..." class="flex-1 px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs" />' +
+            '<button type="submit" class="px-4 py-2 rounded-xl bg-[#0f766e] text-white text-xs font-bold">મોકલો</button>' +
+          '</form>' +
+          '<div class="space-y-2.5 max-h-60 overflow-y-auto">' +
+            (p.comments || []).map(function(c) {
+              return '<div class="p-3.5 rounded-2xl bg-stone-50 dark:bg-slate-900 border border-stone-200/60 dark:border-slate-800 space-y-2 text-xs">' +
+                '<div class="flex items-center justify-between gap-2">' +
+                  '<span class="font-bold text-[#0f766e] dark:text-teal-300">' + escapeHtml(c.user) + '</span>' +
+                  '<div class="flex items-center gap-3">' +
+                    '<button type="button" onclick="likeComment(\'' + p.id + '\', \'' + c.id + '\')" class="font-semibold text-rose-600">❤️ ' + (c.likes || 0) + '</button>' +
+                    '<button type="button" onclick="document.getElementById(\'rep-box-' + c.id + '\').classList.toggle(\'hidden\')" class="font-semibold text-stone-500 hover:text-[#0f766e]">રીપ્લે</button>' +
+                  '</div>' +
+                '</div>' +
+                '<p class="text-stone-700 dark:text-slate-200">' + escapeHtml(c.text) + '</p>' +
+                '<div id="rep-box-' + c.id + '" class="hidden flex gap-1.5 pt-1">' +
+                  '<input type="text" id="rep-inp-' + c.id + '" placeholder="જવાબ લખો..." class="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-stone-300 dark:border-slate-700 text-xs" />' +
+                  '<button type="button" onclick="replyToComment(\'' + p.id + '\', \'' + c.id + '\')" class="px-3 py-1.5 rounded-xl bg-[#0f766e] text-white text-xs font-bold">મોકલો</button>' +
+                '</div>' +
+                ((c.replies || []).length
+                  ? '<div class="pl-3 border-l-2 border-[#0d9488] space-y-1.5 pt-1">' +
+                      c.replies.map(function(r) {
+                        return '<div class="p-2 rounded-xl bg-white dark:bg-slate-800/80 text-[11px]"><span class="font-bold">' + escapeHtml(r.user) + ':</span> ' + escapeHtml(r.text) + '</div>';
+                      }).join("") +
+                    '</div>'
+                  : '') +
+              '</div>';
+            }).join("") +
+          '</div>' +
+        '</div>';
+      openModal("modal-creation-detail");
+    }
+
+    function addComment(e, id) {
+      if (e) e.preventDefault();
+      var p = cloudData.posts.find(function(x) { return x.id === id; });
+      if (!p) return;
+      var user = document.getElementById("cm-user").value.trim();
+      var text = document.getElementById("cm-text").value.trim();
+      p.comments = p.comments || [];
+      p.comments.unshift({
+        id: "c-" + Date.now(),
+        user: user,
+        authorId: prefs.currentAuthorId || null,
+        text: text,
+        likes: 0,
+        replies: []
+      });
+      if (p.authorId && p.authorId !== prefs.currentAuthorId) {
+        cloudData.notifications.unshift({
+          id: "notif-" + Date.now(),
+          title: "નવો પ્રતિભાવ",
+          message: user + ' એ તમારી રચના "' + p.title + '" પર પ્રતિભાવ આપ્યો: "' + text + '"',
+          targetAuthorId: p.authorId,
+          time: "હમણાં"
+        });
+      }
+      openCreationModal(id, activeNovelChapterIndex);
+      refreshUI();
+      showToast("પ્રતિભાવ ઉમેરાયો!", "success");
+      syncToCloud();
+    }
+
+    function likeComment(postId, commentId) {
+      var p = cloudData.posts.find(function(x) { return x.id === postId; });
+      var c = p && p.comments && p.comments.find(function(x) { return x.id === commentId; });
+      if (!c) return;
+      c.likes = (c.likes || 0) + 1;
+      openCreationModal(postId, activeNovelChapterIndex);
+      syncToCloud();
+    }
+
+    function replyToComment(postId, commentId) {
+      var p = cloudData.posts.find(function(x) { return x.id === postId; });
+      var c = p && p.comments && p.comments.find(function(x) { return x.id === commentId; });
+      var inp = document.getElementById("rep-inp-" + commentId);
+      var text = inp ? inp.value.trim() : "";
+      if (!c || !text) return;
+
+      var sender = getLoggedAuthor();
+      var senderName = sender ? sender.name : "વાચક";
+      c.replies = c.replies || [];
+      c.replies.push({ id: "r-" + Date.now(), user: senderName, text: text });
+
+      if (c.authorId && c.authorId !== prefs.currentAuthorId) {
+        cloudData.notifications.unshift({
+          id: "notif-" + Date.now(),
+          title: "પ્રતિભાવ પર રીપ્લે",
+          message: senderName + ' એ "' + p.title + '" પર તમારા પ્રતિભાવનો જવાબ આપ્યો: "' + text + '"',
+          targetAuthorId: c.authorId,
+          time: "હમણાં"
+        });
+      }
+      openCreationModal(postId, activeNovelChapterIndex);
+      refreshUI();
+      showToast("રીપ્લે મોકલાયો!", "success");
+      syncToCloud();
+    }
+
+    // ==================== PUBLIC AUTHOR MODAL ====================
+    function openPublicAuthorProfile(authorId) {
+      var a = cloudData.authors.find(function(x) { return x.id === authorId; });
+      if (!a) return;
+      activePublicAuthorModalId = authorId;
+
+      var isFollowing = prefs.followedIds.indexOf(a.id) > -1;
+      var shareUrl = buildAuthorShareUrl(a.id);
+      var authorPosts = cloudData.posts.filter(function(p) { return p.authorId === a.id; });
+      var winner = isAuthorWinner(a);
+
+      document.getElementById("public-author-modal-body").innerHTML =
+        '<div class="flex items-center justify-between border-b border-stone-200 dark:border-slate-700 pb-3">' +
+          '<span class="text-xs font-bold text-[#0f766e] dark:text-teal-300">લેખક પ્રોફાઇલ</span>' +
+          '<button type="button" onclick="closePublicAuthorModal()" class="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 dark:hover:bg-slate-800">✕</button>' +
+        '</div>' +
+        '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">' +
+          '<div class="flex items-center gap-3.5 min-w-0">' +
+            '<div class="relative shrink-0">' +
+              '<img src="' + a.avatar + '" alt="' + escapeHtml(a.name) + '" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 ' + (winner ? 'border-amber-400' : 'border-[#0d9488]') + '" />' +
+              (winner ? '<span class="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-amber-400 text-stone-950 text-xs font-extrabold flex items-center justify-center border-2 border-white dark:border-slate-900 shadow">★</span>' : '') +
+            '</div>' +
+            '<div class="min-w-0 space-y-1">' +
+              '<div class="flex items-center gap-1.5">' +
+                '<h3 class="font-serif text-xl sm:text-2xl font-bold truncate">' + escapeHtml(a.name) + '</h3>' +
+                getBlueTickHtml(hasAuthorBlueTick(a)) +
+              '</div>' +
+              '<p class="text-xs text-stone-500 dark:text-slate-400">' + (a.followers || 0) + ' ફોલોઅર્સ • ' + authorPosts.length + ' રચનાઓ</p>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" onclick="toggleFollow(\'' + a.id + '\')" class="px-4 py-2 rounded-full text-xs font-bold self-start sm:self-center transition-all ' + (isFollowing ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-[#0f766e] text-white shadow-sm') + '">' + (isFollowing ? 'ફોલોઇંગ ✓' : '+ લેખકને ફોલો કરો') + '</button>' +
+        '</div>' +
+        '<div class="p-4 rounded-2xl bg-stone-50 dark:bg-slate-900/80 border border-stone-200/80 dark:border-slate-800 space-y-1">' +
+          '<p class="text-[10px] font-bold uppercase tracking-wider text-stone-400">લેખક પરિચય (Bio)</p>' +
+          '<p class="text-xs sm:text-sm text-stone-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">' + escapeHtml(a.bio || "વૈવિધ્ય મેગેઝિનના લેખક.") + '</p>' +
+        '</div>' +
+        '<div class="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-800/60 space-y-2">' +
+          '<p class="text-[11px] font-bold text-[#0f766e] dark:text-teal-300">🔗 પ્રોફાઇલ લિંક શેર કરો</p>' +
+          '<div class="flex items-center gap-2">' +
+            '<input type="text" readonly value="' + escapeHtml(shareUrl) + '" class="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-[11px] select-all" />' +
+            '<button type="button" onclick="openShareModal(\'' + escapeHtml(a.name) + ' - વૈવિધ્ય પ્રોફાઇલ\', \'✍️ વૈવિધ્ય પર લેખક ' + escapeHtml(a.name) + ' ની રચનાઓ વાંચો:\', \'' + escapeHtml(shareUrl) + '\')" class="px-3.5 py-2 rounded-xl bg-[#0f766e] text-white text-xs font-bold shrink-0">શેર કરો</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="space-y-3">' +
+          '<h4 class="font-serif text-lg font-bold">લેખકની રચનાઓ (' + authorPosts.length + ')</h4>' +
+          (authorPosts.length === 0
+            ? '<p class="text-xs text-stone-400">આ લેખકની હજુ સુધી કોઈ રચના પ્રકાશિત થઈ નથી.</p>'
+            : '<div class="grid grid-cols-2 sm:grid-cols-3 gap-3">' +
+                authorPosts.map(function(p) { return renderVerticalBookCard(p, { showAuthor: false, compact: true }); }).join("") +
+              '</div>') +
+        '</div>';
+      openModal("modal-public-author");
+    }
+
+    function closePublicAuthorModal() {
+      activePublicAuthorModalId = null;
+      closeModal("modal-public-author");
+    }
+
+    // ==================== 4. PROFILE, DRAFTS & STUDIO ====================
+    function getLoggedAuthor() {
+      return cloudData.authors.find(function(a) { return a.id === prefs.currentAuthorId; }) || null;
+    }
+
+    function getCurrentDateGu() {
+      try {
+        return new Date().toLocaleDateString("gu-IN", { day: "numeric", month: "long", year: "numeric" });
+      } catch (e) {
+        return "૦૭ ડિસેમ્બર, ૨૦૨૬";
+      }
+    }
+
+    function toggleProfileAuthTab(mode) {
+      var isLogin = mode === "login";
+      document.getElementById("profile-login-form").classList.toggle("hidden", !isLogin);
+      document.getElementById("profile-register-form").classList.toggle("hidden", isLogin);
+      document.getElementById("prof-tab-login").className = isLogin
+        ? "py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-[#0f766e] dark:text-teal-300 shadow-sm"
+        : "py-2 rounded-xl text-xs font-bold text-stone-500";
+      document.getElementById("prof-tab-register").className = !isLogin
+        ? "py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-[#ea580c] shadow-sm"
+        : "py-2 rounded-xl text-xs font-bold text-stone-500";
+    }
+
+    function switchWriteMode(mode) {
+      document.getElementById("submit-creation-form").classList.toggle("hidden", mode !== "new");
+      document.getElementById("add-novel-chapter-form").classList.toggle("hidden", mode !== "chapter");
+      document.getElementById("quotes-maker-box").classList.toggle("hidden", mode !== "quotes");
+
+      document.getElementById("write-tab-new").className = mode === "new"
+        ? "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold bg-white dark:bg-slate-800 text-[#0f766e] dark:text-teal-300 shadow-sm"
+        : "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-stone-500";
+      document.getElementById("write-tab-chapter").className = mode === "chapter"
+        ? "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-300 shadow-sm"
+        : "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-stone-500";
+      document.getElementById("write-tab-quotes").className = mode === "quotes"
+        ? "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold bg-white dark:bg-slate-800 text-[#ea580c] shadow-sm"
+        : "py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-stone-500";
+
+      if (mode === "quotes") {
+        renderQuoteTemplatesPicker();
+        renderQuoteCanvasPreview();
+      }
+    }
+
+    function onCreationCategoryChange() {
+      var cat = document.getElementById("new-creation-cat").value;
+      var isNovel = cat === "નવલકથા";
+      document.getElementById("novel-part1-field").classList.toggle("hidden", !isNovel);
+      document.getElementById("new-novel-part1-title").required = isNovel;
+      document.getElementById("creation-title-label").textContent = isNovel ? "નવલકથાનું મુખ્ય નામ *" : "રચનાનું શીર્ષક *";
+    }
+
+    function handleForgotPassSubmit(e) {
+      if (e) e.preventDefault();
+      var contact = document.getElementById("fp-contact-input").value.trim();
+      var note = document.getElementById("fp-note-input").value.trim();
+      if (!contact) return;
+
+      var clean = contact.toLowerCase().replace(/\s+/g, "");
+      var matched = cloudData.authors.find(function(a) {
+        return (a.contact || "").toLowerCase().replace(/\s+/g, "").slice(-clean.length) === clean;
+      });
+
+      cloudData.passwordRequests = cloudData.passwordRequests || [];
+      cloudData.passwordRequests.unshift({
+        id: "pr-" + Date.now(),
+        contact: contact,
+        note: note,
+        authorId: matched ? matched.id : null,
+        authorName: matched ? matched.name : "અજ્ઞાત યુઝર",
+        status: "pending",
+        date: getCurrentDateGu()
+      });
+
+      document.getElementById("forgot-pass-form").reset();
+      closeModal("modal-forgot-pass");
+      syncToCloud();
+      showToast("તમારી પાસવર્ડ વિનંતી એડમિન પેનલમાં મોકલાઈ ગઈ છે!", "success");
+    }
+
+    function renderProfile() {
+      var a = getLoggedAuthor();
+      var authBox = document.getElementById("profile-auth-box");
+      var loggedBox = document.getElementById("profile-logged-in-box");
+
+      if (!a) {
+        authBox.classList.remove("hidden");
+        loggedBox.classList.add("hidden");
+      } else {
+        authBox.classList.add("hidden");
+        loggedBox.classList.remove("hidden");
+
+        var winner = isAuthorWinner(a);
+        var avatarEl = document.getElementById("my-prof-avatar");
+        avatarEl.src = a.avatar;
+        avatarEl.className = "w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 " + (winner ? "border-amber-400" : "border-[#0d9488]");
+        document.getElementById("my-prof-winner-star").classList.toggle("hidden", !winner);
+
+        document.getElementById("my-prof-name").textContent = a.name;
+        document.getElementById("my-prof-blue-tick").innerHTML = getBlueTickHtml(hasAuthorBlueTick(a));
+        document.getElementById("my-prof-contact").textContent = a.contact || "";
+        document.getElementById("my-prof-bio").textContent = a.bio || "વૈવિધ્ય લેખક";
+        document.getElementById("my-prof-followers").textContent = a.followers || 0;
+        document.getElementById("my-prof-share-url").value = buildAuthorShareUrl(a.id);
+
+        var statusPill = document.getElementById("my-prof-status-pill");
+        if (isAuthorApproved(a)) {
+          statusPill.textContent = hasAuthorBlueTick(a) ? "✓ મંજૂર & બ્લુ ટિક વેરિફાઇડ" : "✓ મંજૂર લેખક";
+          statusPill.className = "inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300";
+        } else {
+          statusPill.textContent = "⏳ એડમિન મંજૂરી બાકી";
+          statusPill.className = "inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
+        }
+
+        document.getElementById("edit-prof-name").value = a.name;
+        document.getElementById("edit-prof-bio").value = a.bio || "";
+
+        var pendingNotice = document.getElementById("profile-pending-notice");
+        var studioBox = document.getElementById("verified-author-studio");
+
+        if (isAuthorApproved(a)) {
+          pendingNotice.classList.add("hidden");
+          studioBox.classList.remove("hidden");
+        } else {
+          pendingNotice.classList.remove("hidden");
+          studioBox.classList.add("hidden");
+        }
+
+        var mine = cloudData.posts.filter(function(p) { return p.authorId === a.id; });
+        var myDrafts = (cloudData.drafts || []).filter(function(d) { return d.authorId === a.id; });
+
+        document.getElementById("my-prof-posts-count").textContent = mine.length;
+        document.getElementById("my-prof-drafts-count").textContent = myDrafts.length;
+        document.getElementById("my-creations-count-badge").textContent = mine.length + " રચના";
+        document.getElementById("my-drafts-badge").textContent = myDrafts.length + " ડ્રાફ્ટ";
+
+        var myNovels = mine.filter(function(p) { return p.category === "નવલકથા"; });
+        var novelSelect = document.getElementById("select-existing-novel");
+        novelSelect.innerHTML = myNovels.length
+          ? myNovels.map(function(n) {
+              return '<option value="' + n.id + '">' + escapeHtml(n.title) + ' (હાલ ' + (n.chapters || []).length + ' ભાગ)</option>';
+            }).join("")
+          : '<option value="">પહેલા નવી નવલકથા બનાવો...</option>';
+
+        document.getElementById("my-drafts-list").innerHTML = myDrafts.length
+          ? myDrafts.map(function(d) {
+              return '<div class="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">' +
+                '<div class="min-w-0">' +
+                  '<div class="flex items-center gap-2">' +
+                    '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-800 dark:text-amber-300">ડ્રાફ્ટ</span>' +
+                    '<span class="text-[11px] font-semibold text-stone-500 dark:text-slate-400">' + escapeHtml(d.category) + ' • #' + escapeHtml(d.genre || "સામાજિક") + '</span>' +
+                  '</div>' +
+                  '<h4 class="text-sm font-bold truncate mt-0.5">' + escapeHtml(d.title) + '</h4>' +
+                  '<p class="text-[11px] text-stone-400">સાચવ્યાની તારીખ: ' + escapeHtml(d.savedAt || "") + '</p>' +
+                '</div>' +
+                '<div class="flex items-center gap-2 shrink-0">' +
+                  '<button type="button" onclick="publishDraftNow(\'' + d.id + '\')" class="px-3 py-1.5 rounded-xl bg-[#0f766e] hover:bg-brand-800 text-white text-xs font-bold shadow-sm">હવે પ્રકાશિત કરો</button>' +
+                  '<button type="button" onclick="deleteDraft(\'' + d.id + '\')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-600 text-xs font-bold">ડિલીટ</button>' +
+                '</div>' +
+              '</div>';
+            }).join("")
+          : '<p class="text-xs text-stone-400">તમારો કોઈ ડ્રાફ્ટ સાચવેલો નથી. રચના લખ્યા બાદ <strong>ડ્રાફ્ટ સેવ કરો</strong> દબાવીને અહીં સાચવી શકો છો.</p>';
+
+        document.getElementById("my-creations-status-list").innerHTML = mine.length
+          ? mine.map(function(p) {
+              return '<div class="flex flex-col space-y-1.5">' +
+                renderVerticalBookCard(p, { showAuthor: false, compact: true }) +
+                '<div class="flex items-center gap-1 pt-0.5">' +
+                  '<button type="button" onclick="shareCreation(\'' + p.id + '\')" class="flex-1 py-1 rounded-lg bg-orange-500/15 text-[#ea580c] text-[10px] font-bold">શેર</button>' +
+                  '<button type="button" onclick="deleteOwnCreation(\'' + p.id + '\')" class="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-600 text-[10px] font-bold">🗑️</button>' +
+                '</div>' +
+              '</div>';
+            }).join("")
+          : '<p class="col-span-full text-xs text-stone-400">તમે હજુ સુધી કોઈ રચના પબ્લિક કરી નથી.</p>';
+      }
+    }
+
+    function saveNewCreationAsDraft() {
+      var a = getLoggedAuthor();
+      if (!a || !isAuthorApproved(a)) return;
+
+      var title = document.getElementById("new-creation-title").value.trim();
+      var body = document.getElementById("new-creation-body").value.trim();
+      if (!title || !body) {
+        showToast("ડ્રાફ્ટ સેવ કરવા માટે શીર્ષક અને લખાણ લખો.", "amber");
+        return;
+      }
+
+      var cat = document.getElementById("new-creation-cat").value;
+      var genre = document.getElementById("new-creation-genre").value;
+      var isNovel = cat === "નવલકથા";
+      var part1Title = document.getElementById("new-novel-part1-title").value.trim() || "ભાગ ૧";
+
+      cloudData.drafts = cloudData.drafts || [];
+      cloudData.drafts.unshift({
+        id: "draft-" + Date.now(),
+        authorId: a.id,
+        category: cat,
+        genre: genre,
+        title: title,
+        part1Title: part1Title,
+        imageUrl: tempCreationImg || "",
+        content: body,
+        savedAt: getCurrentDateGu()
+      });
+
+      tempCreationImg = "";
+      document.getElementById("submit-creation-form").reset();
+      document.getElementById("creation-image-preview").classList.add("hidden");
+      onCreationCategoryChange();
+      refreshUI();
+      syncToCloud();
+      showToast('"' + title + '" ડ્રાફ્ટમાં સેવ થઈ ગઈ છે!', "success");
+    }
+
+    function publishDraftNow(draftId) {
+      var idx = (cloudData.drafts || []).findIndex(function(d) { return d.id === draftId; });
+      if (idx === -1) return;
+      var d = cloudData.drafts[idx];
+      var a = cloudData.authors.find(function(x) { return x.id === d.authorId; });
+      if (!a) return;
+
+      var isNovel = d.category === "નવલકથા";
+      var newId = (isNovel ? "novel-" : "post-") + Date.now();
+
+      cloudData.posts.unshift({
+        id: newId,
+        authorId: d.authorId,
+        category: d.category,
+        genre: d.genre || "સામાજિક",
+        title: d.title,
+        imageUrl: d.imageUrl || "",
+        content: d.content,
+        chapters: isNovel ? [{
+          id: "ch-" + Date.now(),
+          partTitle: d.part1Title || "ભાગ ૧",
+          imageUrl: d.imageUrl || "",
+          content: d.content
+        }] : [],
+        createdAt: getCurrentDateGu(),
+        likes: 0,
+        views: 1,
+        ratingSum: 0,
+        ratingCount: 0,
+        comments: []
+      });
+
+      cloudData.drafts.splice(idx, 1);
+
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: a.name + " ની નવી રચના",
+        message: '"' + d.title + '" (' + d.category + ' • ' + d.genre + ') હવે વાંચવા માટે ઉપલબ્ધ છે.',
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+
+      refreshUI();
+      syncToCloud();
+      showToast('"' + d.title + '" લાઈવ પ્રકાશિત થઈ ગઈ છે!', "success");
+      shareCreation(newId);
+    }
+
+    function deleteDraft(draftId) {
+      cloudData.drafts = (cloudData.drafts || []).filter(function(d) { return d.id !== draftId; });
+      refreshUI();
+      syncToCloud();
+      showToast("ડ્રાફ્ટ ડિલીટ કરવામાં આવ્યો.", "primary");
+    }
+
+    function copyCurrentAuthorProfileLink() {
+      var a = getLoggedAuthor();
+      if (!a) return;
+      copyToClipboard(buildAuthorShareUrl(a.id));
+      showToast("પ્રોફાઇલ લિંક કોપી થઈ ગઈ છે!", "success");
+    }
+
+    function deleteOwnCreation(id) {
+      cloudData.posts = cloudData.posts.filter(function(p) { return p.id !== id; });
+      refreshUI();
+      syncToCloud();
+      showToast("રચના ડિલીટ કરવામાં આવી.", "primary");
+    }
+
+    function renderQuoteTemplatesPicker() {
+      var tpls = cloudData.quoteTemplates || DEFAULT_QUOTE_TEMPLATES;
+      document.getElementById("quote-templates-picker").innerHTML = tpls.map(function(t) {
+        return '<button type="button" onclick="selectQuoteTpl(\'' + t.id + '\')" class="w-10 h-10 rounded-xl shrink-0 border-2 ' + (selectedQuoteTemplateId === t.id ? 'border-[#0f766e] scale-105' : 'border-stone-200 dark:border-slate-700') + '" style="background:' + t.bg + '" title="' + escapeHtml(t.name) + '"></button>';
+      }).join("");
+    }
+
+    function selectQuoteTpl(id) {
+      selectedQuoteTemplateId = id;
+      renderQuoteTemplatesPicker();
+      renderQuoteCanvasPreview();
+    }
+
+    function renderQuoteCanvasPreview() {
+      var canvas = document.getElementById("quote-preview-canvas");
+      if (!canvas) return;
+      var ctx = canvas.getContext("2d");
+      var tpls = cloudData.quoteTemplates || DEFAULT_QUOTE_TEMPLATES;
+      var tpl = tpls.find(function(t) { return t.id === selectedQuoteTemplateId; }) || tpls[0];
+      var textEl = document.getElementById("quote-text-input");
+      var fontEl = document.getElementById("quote-font-select");
+      var text = textEl ? textEl.value : "";
+      var font = fontEl ? fontEl.value : "Noto Serif Gujarati";
+      var author = getLoggedAuthor();
+
+      var hexes = (tpl.bg || "").match(/#[0-9a-fA-F]{3,6}/g);
+      if (hexes && hexes.length >= 2) {
+        var g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+        g.addColorStop(0, hexes[0]);
+        g.addColorStop(1, hexes[hexes.length - 1]);
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = hexes ? hexes[0] : "#0f766e";
+      }
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "rgba(255,255,255,0.25)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
+
+      ctx.fillStyle = tpl.color || "#ffffff";
+      ctx.font = 'bold 26px "' + font + '", sans-serif';
+      ctx.textAlign = "center";
+
+      var lines = [];
+      text.split("\n").forEach(function(rawLine) {
+        var words = rawLine.split(" ");
+        var cur = "";
+        words.forEach(function(w) {
+          var test = cur ? cur + " " + w : w;
+          if (ctx.measureText(test).width > canvas.width - 100) {
+            lines.push(cur);
+            cur = w;
+          } else {
+            cur = test;
+          }
+        });
+        lines.push(cur);
+      });
+
+      var lh = 40;
+      var startY = (canvas.height - lines.length * lh) / 2 + 10;
+      lines.forEach(function(l, idx) { ctx.fillText(l, canvas.width / 2, startY + idx * lh); });
+
+      ctx.font = 'bold 18px "Noto Sans Gujarati", sans-serif';
+      ctx.fillText("— " + (author ? author.name : "વૈવિધ્ય લેખક"), canvas.width / 2, canvas.height - 65);
+      ctx.font = '13px "Noto Serif Gujarati", serif';
+      ctx.globalAlpha = 0.85;
+      ctx.fillText("વૈવિધ્ય | સાહિત્ય, સંસ્કૃતિ અને જીવનનો ત્રિવેણી સંગમ", canvas.width / 2, canvas.height - 38);
+      ctx.globalAlpha = 1;
+    }
+
+    function downloadQuoteImage() {
+      var canvas = document.getElementById("quote-preview-canvas");
+      if (!canvas) return;
+      var a = document.createElement("a");
+      a.download = "vaividhya-quote-" + Date.now() + ".png";
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    }
+
+    function publishQuoteCreation() {
+      var a = getLoggedAuthor();
+      var canvas = document.getElementById("quote-preview-canvas");
+      var textEl = document.getElementById("quote-text-input");
+      var text = textEl ? textEl.value.trim() : "";
+      if (!a || !isAuthorApproved(a) || !canvas || !text) return;
+
+      var dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      var title = text.split("\n")[0].slice(0, 35) || "સુવિચાર";
+      var newPostId = "post-" + Date.now();
+
+      cloudData.posts.unshift({
+        id: newPostId,
+        authorId: a.id,
+        category: "કોટ્સ",
+        genre: "પ્રેરણાદાયી",
+        title: title,
+        imageUrl: dataUrl,
+        content: text,
+        chapters: [],
+        createdAt: getCurrentDateGu(),
+        likes: 0,
+        views: 1,
+        ratingSum: 0,
+        ratingCount: 0,
+        comments: []
+      });
+
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: a.name + " નો નવો સુવિચાર",
+        message: '"' + title + '" હવે વૈવિધ્ય પર વાંચવા માટે ઉપલબ્ધ છે.',
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+
+      refreshUI();
+      syncToCloud();
+      showToast("તમારો કોટ લાઈવ પબ્લિક થઈ ગયો છે!", "success");
+      shareCreation(newPostId);
+    }
+
+    function handleGoogleLogin() {
+      if (fbAuth && typeof firebase !== "undefined" && firebase.auth) {
+        try {
+          var provider = new firebase.auth.GoogleAuthProvider();
+          fbAuth.signInWithPopup(provider).then(function(res) {
+            finishGoogleAuthor(res.user.displayName || "લેખક", res.user.email, res.user.photoURL, "વૈવિધ્ય લેખક");
+          }).catch(function() {
+            openModal("modal-google-login");
+          });
+          return;
+        } catch (e) {}
+      }
+      openModal("modal-google-login");
+    }
+
+    function handleGoogleFallbackSubmit(e) {
+      if (e) e.preventDefault();
+      closeModal("modal-google-login");
+      finishGoogleAuthor(
+        document.getElementById("g-fallback-name").value.trim(),
+        document.getElementById("g-fallback-email").value.trim(),
+        null,
+        document.getElementById("g-fallback-bio").value.trim() || "વૈવિધ્ય લેખક"
+      );
+    }
+
+    function finishGoogleAuthor(name, email, photo, bio) {
+      var a = cloudData.authors.find(function(x) { return x.contact && x.contact.toLowerCase() === email.toLowerCase(); });
+      if (!a) {
+        a = {
+          id: "auth-" + Date.now(),
+          name: name,
+          contact: email,
+          password: "",
+          bio: bio,
+          avatar: photo || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
+          followers: 1,
+          verified: false,
+          blueTick: false
+        };
+        cloudData.authors.unshift(a);
+        syncToCloud();
+        showToast("પ્રોફાઇલ બની ગઈ! એડમિન મંજૂરી માટે મોકલાઈ છે.", "amber");
+      } else {
+        showToast("સ્વાગત છે " + a.name + "!", "success");
+      }
+      prefs.currentAuthorId = a.id;
+      savePrefs();
+      refreshUI();
+    }
+
+    function handleProfileLogin(e) {
+      if (e) e.preventDefault();
+      var rawId = document.getElementById("prof-login-id").value.trim().toLowerCase().replace(/\s+/g, "");
+      var pass = document.getElementById("prof-login-pass").value;
+      var found = cloudData.authors.find(function(a) {
+        var c = (a.contact || "").toLowerCase().replace(/\s+/g, "");
+        return c === rawId || (rawId.length >= 6 && c.slice(-rawId.length) === rawId);
+      });
+      if (!found) {
+        showToast("ખાતું મળ્યું નથી, કૃપા કરીને 'નવી પ્રોફાઇલ બનાવો' માં રજિસ્ટ્રેશન કરો.", "amber");
+        toggleProfileAuthTab("register");
+        document.getElementById("reg-contact").value = document.getElementById("prof-login-id").value.trim();
+        return;
+      }
+      if (found.password !== pass) {
+        showToast("ખોટો પાસવર્ડ! જો પાસવર્ડ ભૂલી ગયા હો તો 'પાસવર્ડ ભૂલી ગયા છો?' પર ક્લિક કરો.", "danger");
+        return;
+      }
+      prefs.currentAuthorId = found.id;
+      savePrefs();
+      refreshUI();
+      showToast("સ્વાગત છે " + found.name + "!", "success");
+    }
+
+    function logoutProfile() {
+      prefs.currentAuthorId = null;
+      savePrefs();
+      refreshUI();
+      showToast("લોગઆઉટ થયું.", "primary");
+    }
+
+    function compressImage(file, maxW, quality) {
+      maxW = maxW || 480;
+      quality = quality || 0.72;
+      return new Promise(function(resolve) {
+        var r = new FileReader();
+        r.onload = function(ev) {
+          var img = new Image();
+          img.onload = function() {
+            var c = document.createElement("canvas");
+            var s = Math.min(1, maxW / img.width);
+            c.width = img.width * s;
+            c.height = img.height * s;
+            c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+            resolve(c.toDataURL("image/jpeg", quality));
+          };
+          img.src = ev.target.result;
+        };
+        r.readAsDataURL(file);
+      });
+    }
+
+    function onRegPhotoChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 220, 0.72).then(function(url) {
+        tempRegPhoto = url;
+        document.getElementById("reg-photo-preview").src = tempRegPhoto;
+      });
+    }
+
+    function onEditPhotoChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 220, 0.72).then(function(url) {
+        tempEditPhoto = url;
+        document.getElementById("my-prof-avatar").src = tempEditPhoto;
+      });
+    }
+
+    function onCreationImageChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 450, 0.72).then(function(url) {
+        tempCreationImg = url;
+        var prev = document.getElementById("creation-image-preview");
+        prev.src = tempCreationImg;
+        prev.classList.remove("hidden");
+      });
+    }
+
+    function onChapterImageChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 450, 0.72).then(function(url) {
+        tempChapterImg = url;
+        var prev = document.getElementById("chapter-image-preview");
+        prev.src = tempChapterImg;
+        prev.classList.remove("hidden");
+      });
+    }
+
+    function handleProfileRegister(e) {
+      if (e) e.preventDefault();
+      var name = document.getElementById("reg-name").value.trim();
+      var contact = document.getElementById("reg-contact").value.trim();
+      var pass = document.getElementById("reg-pass").value;
+      var city = document.getElementById("reg-city").value.trim();
+      var bio = document.getElementById("reg-bio").value.trim();
+      if (!name || !contact || !pass) return;
+
+      var clean = contact.toLowerCase().replace(/\s+/g, "");
+      if (cloudData.authors.some(function(a) { return (a.contact || "").toLowerCase().replace(/\s+/g, "") === clean; })) {
+        showToast("આ મોબાઇલ નંબર અથવા ઈમેલ પહેલાથી રજિસ્ટર છે.", "danger");
+        return;
+      }
+
+      var newAuthor = {
+        id: "auth-" + Date.now(),
+        name: name,
+        contact: contact,
+        password: pass,
+        bio: bio + (city ? " • " + city : ""),
+        avatar: tempRegPhoto || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
+        followers: 1,
+        verified: false,
+        blueTick: false
+      };
+      cloudData.authors.unshift(newAuthor);
+      prefs.currentAuthorId = newAuthor.id;
+      savePrefs();
+      tempRegPhoto = "";
+      document.getElementById("profile-register-form").reset();
+      refreshUI();
+      syncToCloud();
+      showToast("તમારી પ્રોફાઇલ બની ગઈ છે અને એડમિન મંજૂરી માટે મોકલાઈ છે.", "amber");
+    }
+
+    function handleEditProfile(e) {
+      if (e) e.preventDefault();
+      var a = getLoggedAuthor();
+      if (!a) return;
+      a.name = document.getElementById("edit-prof-name").value.trim();
+      a.bio = document.getElementById("edit-prof-bio").value.trim();
+      if (tempEditPhoto) {
+        a.avatar = tempEditPhoto;
+        tempEditPhoto = "";
+      }
+      document.getElementById("edit-my-prof-form").classList.add("hidden");
+      refreshUI();
+      syncToCloud();
+      showToast("પ્રોફાઇલ અને બાયો સેવ થઈ ગયા!", "success");
+    }
+
+    function handleSubmitCreation(e) {
+      if (e) e.preventDefault();
+      var a = getLoggedAuthor();
+      if (!a || !isAuthorApproved(a)) {
+        showToast("રચના પ્રકાશિત કરવા માટે એડમિન મંજૂરી જરૂરી છે.", "danger");
+        return;
+      }
+      var title = document.getElementById("new-creation-title").value.trim();
+      var cat = document.getElementById("new-creation-cat").value;
+      var genre = document.getElementById("new-creation-genre").value;
+      var body = document.getElementById("new-creation-body").value.trim();
+      var isNovel = cat === "નવલકથા";
+      var part1Title = document.getElementById("new-novel-part1-title").value.trim() || "ભાગ ૧";
+      var newPostId = (isNovel ? "novel-" : "post-") + Date.now();
+
+      cloudData.posts.unshift({
+        id: newPostId,
+        authorId: a.id,
+        category: cat,
+        genre: genre,
+        title: title,
+        imageUrl: tempCreationImg || "",
+        content: body,
+        chapters: isNovel ? [{
+          id: "ch-" + Date.now(),
+          partTitle: part1Title,
+          imageUrl: tempCreationImg || "",
+          content: body
+        }] : [],
+        createdAt: getCurrentDateGu(),
+        likes: 0,
+        views: 1,
+        ratingSum: 0,
+        ratingCount: 0,
+        comments: []
+      });
+
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: a.name + " ની નવી રચના",
+        message: '"' + title + '" (' + cat + ' • ' + genre + ') હવે વાંચવા માટે ઉપલબ્ધ છે.',
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+
+      tempCreationImg = "";
+      document.getElementById("submit-creation-form").reset();
+      document.getElementById("creation-image-preview").classList.add("hidden");
+      onCreationCategoryChange();
+      refreshUI();
+      syncToCloud();
+      showToast("તમારી રચના સીધી લાઈવ પબ્લિક થઈ ગઈ છે!", "success");
+      shareCreation(newPostId);
+    }
+
+    function handleAddChapter(e) {
+      if (e) e.preventDefault();
+      var a = getLoggedAuthor();
+      if (!a || !isAuthorApproved(a)) return;
+      var novelId = document.getElementById("select-existing-novel").value;
+      var novel = cloudData.posts.find(function(p) { return p.id === novelId && p.authorId === a.id; });
+      if (!novel) {
+        showToast("કૃપા કરીને પહેલા નવી નવલકથા બનાવો.", "amber");
+        return;
+      }
+      var partTitle = document.getElementById("chapter-title-input").value.trim();
+      var body = document.getElementById("chapter-body-input").value.trim();
+      novel.chapters = novel.chapters || [];
+      novel.chapters.push({
+        id: "ch-" + Date.now(),
+        partTitle: partTitle,
+        imageUrl: tempChapterImg || "",
+        content: body
+      });
+
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: "નવલકથાનો નવો ભાગ: " + novel.title,
+        message: a.name + ' એ "' + partTitle + '" પ્રકાશિત કર્યો છે.',
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+
+      tempChapterImg = "";
+      document.getElementById("add-novel-chapter-form").reset();
+      document.getElementById("chapter-image-preview").classList.add("hidden");
+      refreshUI();
+      syncToCloud();
+      showToast("નવલકથામાં નવો ભાગ લાઈવ ઉમેરાયો!", "success");
+      shareCreation(novel.id);
+    }
+
+    // ==================== 5. CONTACT ====================
+    function copyContactEmail() {
+      copyToClipboard("vaividhyamagazine@gmail.com");
+      showToast("ઈમેલ કોપી થઈ ગયો!", "success");
+    }
+
+    function handleContactSubmit(e) {
+      if (e) e.preventDefault();
+      cloudData.messages.unshift({
+        id: "msg-" + Date.now(),
+        name: document.getElementById("dm-name").value.trim(),
+        contact: document.getElementById("dm-contact").value.trim(),
+        subject: document.getElementById("dm-subject").value.trim(),
+        body: document.getElementById("dm-body").value.trim(),
+        date: getCurrentDateGu(),
+        read: false
+      });
+      document.getElementById("contact-direct-form").reset();
+      syncToCloud();
+      showToast("તમારો મેસેજ એડમિનને મોકલાઈ ગયો છે!", "success");
+    }
+
+    // ==================== 6. HIDDEN ADMIN PANEL ====================
+    function switchAdminSubTab(tab) {
+      adminSubTab = tab;
+      document.getElementById("admin-sub-authors").classList.toggle("hidden", tab !== "authors");
+      document.getElementById("admin-sub-passreq").classList.toggle("hidden", tab !== "passreq");
+      document.getElementById("admin-sub-challenge").classList.toggle("hidden", tab !== "challenge");
+      document.getElementById("admin-sub-upload").classList.toggle("hidden", tab !== "upload");
+      document.getElementById("admin-sub-inbox").classList.toggle("hidden", tab !== "inbox");
+      renderAdmin();
+    }
+
+    function onAdminChallengeFile(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 700, 0.75).then(function(url) {
+        tempAdminChallengeImg = url;
+        var prev = document.getElementById("adm-ch-image-preview");
+        var clearBtn = document.getElementById("adm-ch-clear-img");
+        prev.src = url;
+        prev.classList.remove("hidden");
+        clearBtn.classList.remove("hidden");
+      });
+    }
+
+    function onAdminChallengeUrlInput() {
+      var val = document.getElementById("adm-ch-image-url").value.trim();
+      var prev = document.getElementById("adm-ch-image-preview");
+      var clearBtn = document.getElementById("adm-ch-clear-img");
+      if (val) {
+        tempAdminChallengeImg = val;
+        prev.src = val;
+        prev.classList.remove("hidden");
+        clearBtn.classList.remove("hidden");
+      }
+    }
+
+    function clearAdminChallengeImg() {
+      tempAdminChallengeImg = "";
+      if (cloudData.challenge) cloudData.challenge.imageUrl = "";
+      document.getElementById("adm-ch-image-url").value = "";
+      document.getElementById("adm-ch-image-file").value = "";
+      document.getElementById("adm-ch-image-preview").classList.add("hidden");
+      document.getElementById("adm-ch-clear-img").classList.add("hidden");
+      syncToCloud();
+      refreshUI();
+      showToast("ચેલેન્જ ઈમેજ હટાવી દેવામાં આવી છે.", "primary");
+    }
+
+    function toDatetimeLocalValue(ms) {
+      var d = new Date(ms || getDefaultDeadlineMs());
+      var pad = function(n) { return n < 10 ? "0" + n : String(n); };
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    }
+
+    function setDefaultChallengeDeadline() {
+      var inp = document.getElementById("adm-ch-deadline");
+      if (inp) inp.value = toDatetimeLocalValue(getDefaultDeadlineMs());
+    }
+
+    function renderAdmin() {
+      var unverifiedCount = cloudData.authors.filter(function(a) { return !isAuthorApproved(a); }).length;
+      var unreadMsgs = cloudData.messages.filter(function(m) { return !m.read; }).length;
+      var pendingPassReqs = (cloudData.passwordRequests || []).filter(function(r) { return r.status === "pending"; }).length;
+
+      document.getElementById("adm-unverified-count").textContent = unverifiedCount;
+      document.getElementById("adm-msg-count").textContent = unreadMsgs;
+      document.getElementById("adm-passreq-count").textContent = pendingPassReqs;
+
+      document.querySelectorAll(".adm-tab").forEach(function(b) {
+        var on = b.getAttribute("data-admin-tab") === adminSubTab;
+        b.className = on
+          ? "adm-tab px-4 py-2 rounded-full text-xs sm:text-sm font-bold bg-[#0f766e] text-white"
+          : "adm-tab px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white dark:bg-[#151C28] border border-stone-200 dark:border-slate-800";
+      });
+
+      var ch = cloudData.challenge || defaultCloudData.challenge;
+      document.getElementById("admin-authors-list").innerHTML = cloudData.authors.map(function(a) {
+        var isWinner = ch.winnerAuthorId === a.id;
+        var approved = isAuthorApproved(a);
+        var blueTick = hasAuthorBlueTick(a);
+        var passShown = !!revealedPasswords[a.id];
+        return '<div class="bg-white dark:bg-[#151C28] p-4 rounded-2xl border border-stone-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+          '<div class="flex items-center gap-3 min-w-0">' +
+            '<img src="' + a.avatar + '" class="w-12 h-12 rounded-full object-cover shrink-0" />' +
+            '<div class="min-w-0 space-y-1">' +
+              '<div class="flex flex-wrap items-center gap-1.5">' +
+                '<span class="font-bold text-sm">' + escapeHtml(a.name) + '</span>' +
+                getBlueTickHtml(blueTick) +
+                (isWinner ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-stone-950">★ ચેલેન્જ વિજેતા</span>' : '') +
+              '</div>' +
+              '<p class="text-[11px] text-[#0f766e] dark:text-teal-300 truncate">' + escapeHtml(a.contact || "") + '</p>' +
+              '<div class="flex flex-wrap items-center gap-1.5 pt-0.5">' +
+                '<span class="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-slate-800 text-[11px] font-mono">🔑 પાસવર્ડ: <strong>' + (passShown ? escapeHtml(a.password || "સેટ નથી") : "••••••") + '</strong></span>' +
+                '<button type="button" onclick="toggleRevealAuthorPass(\'' + a.id + '\')" class="px-2 py-0.5 rounded-md bg-stone-200/70 dark:bg-slate-700 text-[10px] font-bold">' + (passShown ? 'છુપાવો' : '👁️ જુઓ') + '</button>' +
+                '<button type="button" onclick="adminCopyAuthorPassword(\'' + a.id + '\')" class="px-2 py-0.5 rounded-md bg-teal-500/15 text-[#0f766e] dark:text-teal-300 text-[10px] font-bold">📋 કોપી</button>' +
+                '<button type="button" onclick="adminResetAuthorPassword(\'' + a.id + '\')" class="px-2 py-0.5 rounded-md bg-orange-500/15 text-[#ea580c] text-[10px] font-bold">✏️ બદલો</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">' +
+            '<button type="button" onclick="toggleApproveAuthor(\'' + a.id + '\')" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (approved ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-[#0f766e] text-white') + '">' + (approved ? '✓ ખાતું મંજૂર' : 'ખાતું મંજૂર કરો') + '</button>' +
+            '<button type="button" onclick="toggleBlueTickAuthor(\'' + a.id + '\')" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (blueTick ? 'bg-[#0095F6] text-white shadow-sm' : 'bg-sky-500/15 text-[#0095F6] border border-sky-500/30') + '">' + (blueTick ? '🔵 બ્લુ ટિક ON' : '+ બ્લુ ટિક આપો') + '</button>' +
+            '<button type="button" onclick="setChallengeWinner(\'' + a.id + '\')" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (isWinner ? 'bg-amber-400 text-stone-950' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300') + '">' + (isWinner ? '★ વિજેતા છે' : '★ વિજેતા બનાવો') + '</button>' +
+            '<button type="button" onclick="deleteAuthor(\'' + a.id + '\')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-600 text-xs font-bold">હટાવો</button>' +
+          '</div>' +
+        '</div>';
+      }).join("");
+
+      var reqs = cloudData.passwordRequests || [];
+      document.getElementById("admin-passreq-list").innerHTML = reqs.length
+        ? reqs.map(function(r) {
+            var auth = r.authorId ? cloudData.authors.find(function(x) { return x.id === r.authorId; }) : null;
+            return '<div class="bg-white dark:bg-[#151C28] p-4 rounded-2xl border border-stone-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+              '<div class="space-y-1">' +
+                '<div class="flex items-center gap-2">' +
+                  '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' + (r.status === 'pending' ? 'bg-amber-500/20 text-amber-700' : 'bg-teal-500/20 text-teal-700') + '">' + (r.status === 'pending' ? 'બાકી વિનંતી' : 'પૂર્ણ થયેલ') + '</span>' +
+                  '<span class="font-bold text-sm">' + escapeHtml(r.authorName) + '</span>' +
+                  '<span class="text-xs text-[#0f766e]">(' + escapeHtml(r.contact) + ')</span>' +
+                '</div>' +
+                (r.note ? '<p class="text-xs text-stone-500">નોંધ: ' + escapeHtml(r.note) + '</p>' : '') +
+                (auth ? '<p class="text-xs font-mono bg-stone-100 dark:bg-slate-900 inline-block px-2.5 py-1 rounded-lg">હાલનો પાસવર્ડ: <strong>' + escapeHtml(auth.password || "સેટ નથી") + '</strong></p>' : '<p class="text-xs text-rose-500">આ સંપર્ક સાથે કોઈ ખાતું મળ્યું નથી.</p>') +
+              '</div>' +
+              '<div class="flex flex-wrap items-center gap-2 shrink-0">' +
+                (auth ? '<button type="button" onclick="adminCopyAuthorPassword(\'' + auth.id + '\')" class="px-3 py-1.5 rounded-xl bg-[#0f766e] text-white text-xs font-bold">પાસવર્ડ કોપી</button>' : '') +
+                (auth ? '<button type="button" onclick="adminResetAuthorPassword(\'' + auth.id + '\')" class="px-3 py-1.5 rounded-xl bg-[#ea580c] text-white text-xs font-bold">નવો પાસવર્ડ</button>' : '') +
+                '<button type="button" onclick="markPassReqDone(\'' + r.id + '\')" class="px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 text-xs font-bold">✓ પૂર્ણ</button>' +
+              '</div>' +
+            '</div>';
+          }).join("")
+        : '<p class="text-center py-8 text-xs text-stone-400">કોઈ પાસવર્ડ રીકવરી વિનંતી નથી.</p>';
+
+      document.getElementById("adm-ch-topic").value = ch.topic || "";
+      document.getElementById("adm-ch-desc").value = ch.description || "";
+      var chImgUrlInput = document.getElementById("adm-ch-image-url");
+      var chPrev = document.getElementById("adm-ch-image-preview");
+      var chClearBtn = document.getElementById("adm-ch-clear-img");
+      var curChImg = tempAdminChallengeImg || ch.imageUrl || "";
+      if (chImgUrlInput && !tempAdminChallengeImg) {
+        chImgUrlInput.value = (ch.imageUrl && ch.imageUrl.indexOf("data:") !== 0) ? ch.imageUrl : "";
+      }
+      if (curChImg) {
+        chPrev.src = curChImg;
+        chPrev.classList.remove("hidden");
+        chClearBtn.classList.remove("hidden");
+      } else {
+        chPrev.classList.add("hidden");
+        chClearBtn.classList.add("hidden");
+      }
+      var deadlineInp = document.getElementById("adm-ch-deadline");
+      if (deadlineInp) {
+        deadlineInp.value = toDatetimeLocalValue(ch.endTime || getDefaultDeadlineMs());
+      }
+
+      document.getElementById("admin-tpl-list").innerHTML = (cloudData.quoteTemplates || []).map(function(t) {
+        return '<div class="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 text-xs">' +
+          '<span class="w-4 h-4 rounded-full" style="background:' + t.bg + '"></span>' +
+          '<span>' + escapeHtml(t.name) + '</span>' +
+          '<button type="button" onclick="deleteQuoteTpl(\'' + t.id + '\')" class="text-rose-500 font-bold">✕</button>' +
+        '</div>';
+      }).join("");
+
+      document.getElementById("admin-issues-manage").innerHTML = cloudData.issues.map(function(iss) {
+        return '<div class="bg-white dark:bg-[#151C28] p-3.5 rounded-2xl border border-stone-200 dark:border-slate-800 flex items-center justify-between gap-3">' +
+          '<div class="flex items-center gap-3 min-w-0">' +
+            '<img src="' + iss.coverUrl + '" class="w-11 h-14 object-cover rounded-lg shrink-0" />' +
+            '<div class="min-w-0">' +
+              '<h5 class="font-bold text-xs truncate">' + escapeHtml(iss.title) + '</h5>' +
+              '<p class="text-[11px] text-stone-400 truncate">' + escapeHtml(iss.date) + '</p>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" onclick="deleteIssue(\'' + iss.id + '\')" class="px-3 py-1.5 rounded-xl bg-rose-500/10 text-rose-600 text-xs font-bold shrink-0">ડિલીટ</button>' +
+        '</div>';
+      }).join("");
+
+      var links = cloudData.socialLinks || defaultCloudData.socialLinks;
+      document.getElementById("adm-insta-url").value = links.instagram || "";
+      document.getElementById("adm-tele-url").value = links.telegram || "";
+      document.getElementById("adm-wa-url").value = links.whatsapp || "";
+
+      document.getElementById("admin-messages-list").innerHTML = cloudData.messages.length
+        ? cloudData.messages.map(function(m) {
+            return '<div class="bg-white dark:bg-[#151C28] p-4 rounded-2xl border ' + (m.read ? 'border-stone-200 dark:border-slate-800 opacity-80' : 'border-[#0d9488]') + ' space-y-2">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<div><h4 class="font-bold text-sm">' + escapeHtml(m.subject) + '</h4><p class="text-xs text-[#0f766e] dark:text-teal-300">' + escapeHtml(m.name) + ' (' + escapeHtml(m.contact) + ')</p></div>' +
+                '<div class="flex gap-1.5">' +
+                  '<button type="button" onclick="toggleMsgRead(\'' + m.id + '\')" class="px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-slate-800 text-[11px] font-semibold">' + (m.read ? 'વાંચેલ' : 'માર્ક કરો') + '</button>' +
+                  '<button type="button" onclick="deleteMsg(\'' + m.id + '\')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 text-[11px] font-semibold">✕</button>' +
+                '</div>' +
+              '</div>' +
+              '<p class="text-xs sm:text-sm text-stone-700 dark:text-slate-200">' + escapeHtml(m.body) + '</p>' +
+            '</div>';
+          }).join("")
+        : '<p class="text-center py-10 text-stone-400">કોઈ મેસેજ નથી.</p>';
+    }
+
+    function toggleRevealAuthorPass(id) {
+      revealedPasswords[id] = !revealedPasswords[id];
+      renderAdmin();
+    }
+
+    function adminCopyAuthorPassword(id) {
+      var a = cloudData.authors.find(function(x) { return x.id === id; });
+      if (!a) return;
+      copyToClipboard(a.password || "");
+      showToast(a.name + " નો પાસવર્ડ કોપી થઈ ગયો છે!", "success");
+    }
+
+    function adminResetAuthorPassword(id) {
+      var a = cloudData.authors.find(function(x) { return x.id === id; });
+      if (!a) return;
+      var newPass = prompt(a.name + " માટે નવો પાસવર્ડ લખો:", a.password || "1234");
+      if (newPass === null || !newPass.trim()) return;
+      a.password = newPass.trim();
+      revealedPasswords[id] = true;
+      refreshUI();
+      syncToCloud();
+      showToast(a.name + " નો પાસવર્ડ અપડેટ થઈ ગયો!", "success");
+    }
+
+    function markPassReqDone(reqId) {
+      var r = (cloudData.passwordRequests || []).find(function(x) { return x.id === reqId; });
+      if (!r) return;
+      r.status = "done";
+      refreshUI();
+      syncToCloud();
+      showToast("વિનંતી પૂર્ણ માર્ક થઈ.", "success");
+    }
+
+    function toggleApproveAuthor(id) {
+      var a = cloudData.authors.find(function(x) { return x.id === id; });
+      if (!a) return;
+      a.verified = !isAuthorApproved(a);
+      if (a.verified) {
+        cloudData.notifications.unshift({
+          id: "notif-" + Date.now(),
+          title: "🎉 તમારું ખાતું મંજૂર થયું!",
+          message: "અભિનંદન " + a.name + "! એડમિન દ્વારા તમારું લેખક ખાતું મંજૂર કરવામાં આવ્યું છે. હવે તમે તમારી રચનાઓ લાઈવ પબ્લિક કરી શકો છો.",
+          targetAuthorId: a.id,
+          time: "હમણાં"
+        });
+      }
+      refreshUI();
+      syncToCloud();
+      showToast(a.verified ? a.name + " નું ખાતું મંજૂર થયું!" : "ખાતાની મંજૂરી રદ કરાઈ.", "success");
+    }
+
+    function toggleBlueTickAuthor(id) {
+      var a = cloudData.authors.find(function(x) { return x.id === id; });
+      if (!a) return;
+      a.blueTick = !hasAuthorBlueTick(a);
+      if (a.blueTick) {
+        a.verified = true;
+        cloudData.notifications.unshift({
+          id: "notif-" + Date.now(),
+          title: "🔵 બ્લુ ટિક વેરિફિકેશન મળ્યું!",
+          message: "અભિનંદન " + a.name + "! તમારી પ્રોફાઇલ પર બ્લુ ટિક વેરિફિકેશન બેજ ઉમેરવામાં આવ્યું છે.",
+          targetAuthorId: a.id,
+          time: "હમણાં"
+        });
+      }
+      refreshUI();
+      syncToCloud();
+      showToast(a.blueTick ? a.name + " ને બ્લુ ટિક આપવામાં આવ્યું!" : a.name + " ની બ્લુ ટિક હટાવાઈ.", "success");
+    }
+
+    function setChallengeWinner(authorId) {
+      var a = cloudData.authors.find(function(x) { return x.id === authorId; });
+      if (!a) return;
+      cloudData.challenge.winnerAuthorId = authorId;
+      cloudData.authors.forEach(function(x) { x.isChallengeWinner = (x.id === authorId); });
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: "🏆 સાપ્તાહિક ચેલેન્જ વિજેતા જાહેર!",
+        message: "અભિનંદન " + a.name + "! તમને આ અઠવાડિયાની સાહિત્ય ચેલેન્જના વિજેતા જાહેર કરવામાં આવ્યા છે.",
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+      refreshUI();
+      syncToCloud();
+      showToast(a.name + " ને ચેલેન્જ વિજેતા જાહેર કર્યા!", "success");
+    }
+
+    function handleAdminChallengeSave(e) {
+      if (e) e.preventDefault();
+      var urlInput = document.getElementById("adm-ch-image-url").value.trim();
+      var finalImg = tempAdminChallengeImg || urlInput || (cloudData.challenge && cloudData.challenge.imageUrl) || "";
+      var deadlineVal = document.getElementById("adm-ch-deadline").value;
+      var parsedEnd = deadlineVal ? new Date(deadlineVal).getTime() : getDefaultDeadlineMs();
+      if (isNaN(parsedEnd)) parsedEnd = getDefaultDeadlineMs();
+
+      cloudData.challenge.topic = document.getElementById("adm-ch-topic").value.trim();
+      cloudData.challenge.description = document.getElementById("adm-ch-desc").value.trim();
+      cloudData.challenge.imageUrl = finalImg;
+      cloudData.challenge.endTime = parsedEnd;
+      tempAdminChallengeImg = "";
+
+      refreshUI();
+      syncToCloud();
+      showToast("ચેલેન્જ વિષય, ઈમેજ અને ટાઈમર સેવ થઈ ગયા!", "success");
+    }
+
+    function handleAdminNotifSubmit(e) {
+      if (e) e.preventDefault();
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: document.getElementById("adm-notif-title").value.trim(),
+        message: document.getElementById("adm-notif-msg").value.trim(),
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+      document.getElementById("admin-notif-form").reset();
+      refreshUI();
+      syncToCloud();
+      showToast("નોટિફિકેશન બધાને મોકલાઈ ગયું!", "success");
+    }
+
+    function handleAdminTplSubmit(e) {
+      if (e) e.preventDefault();
+      cloudData.quoteTemplates = cloudData.quoteTemplates || [];
+      cloudData.quoteTemplates.push({
+        id: "tpl-" + Date.now(),
+        name: document.getElementById("adm-tpl-name").value.trim(),
+        bg: document.getElementById("adm-tpl-bg").value.trim(),
+        color: document.getElementById("adm-tpl-color").value
+      });
+      document.getElementById("admin-tpl-form").reset();
+      refreshUI();
+      syncToCloud();
+      showToast("નવું કોટ્સ ટેમ્પ્લેટ ઉમેરાયું!", "success");
+    }
+
+    function deleteQuoteTpl(id) {
+      cloudData.quoteTemplates = (cloudData.quoteTemplates || []).filter(function(t) { return t.id !== id; });
+      refreshUI();
+      syncToCloud();
+    }
+
+    function deleteAuthor(id) {
+      cloudData.authors = cloudData.authors.filter(function(x) { return x.id !== id; });
+      refreshUI();
+      syncToCloud();
+      showToast("લેખક હટાવવામાં આવ્યા.", "primary");
+    }
+
+    function onIssueCoverChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      compressImage(f, 450, 0.72).then(function(url) {
+        tempCoverUrl = url;
+        var prev = document.getElementById("iss-cover-preview");
+        prev.src = tempCoverUrl;
+        prev.classList.remove("hidden");
+      });
+    }
+
+    function onIssuePdfChange(e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      if (f.size > 700 * 1024) {
+        showToast("700KB થી મોટી PDF માટે કૃપા કરીને Google Drive લિંક મૂકો.", "amber");
+        e.target.value = "";
+        return;
+      }
+      var r = new FileReader();
+      r.onload = function(ev) {
+        tempPdfUrl = ev.target.result;
+        document.getElementById("iss-pdf-note").textContent = "પસંદ કરેલ ફાઇલ: " + f.name;
+      };
+      r.readAsDataURL(f);
+    }
+
+    function handleAdminIssueSubmit(e) {
+      if (e) e.preventDefault();
+      var title = document.getElementById("iss-title").value.trim();
+      var date = document.getElementById("iss-date").value.trim();
+      var desc = document.getElementById("iss-desc").value.trim();
+      var coverUrlInput = document.getElementById("iss-cover-url").value.trim();
+      var pdfLinkInput = document.getElementById("iss-pdf-url").value.trim();
+
+      var finalCover = tempCoverUrl || coverUrlInput || "https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=800&q=80";
+      cloudData.issues.unshift({
+        id: "iss-" + Date.now(),
+        title: title,
+        date: date,
+        description: desc,
+        coverUrl: finalCover,
+        pdfDataUrl: tempPdfUrl || null,
+        pdfUrl: pdfLinkInput || null,
+        pages: [{ heading: title + " (" + date + ")", body: desc }]
+      });
+
+      cloudData.notifications.unshift({
+        id: "notif-" + Date.now(),
+        title: "નવો મેગેઝિન અંક પ્રકાશિત!",
+        message: '"' + title + '" (' + date + ') હવે વાંચવા માટે ઉપલબ્ધ છે.',
+        targetAuthorId: "all",
+        time: "હમણાં"
+      });
+
+      tempCoverUrl = "";
+      tempPdfUrl = "";
+      document.getElementById("admin-issue-form").reset();
+      document.getElementById("iss-cover-preview").classList.add("hidden");
+      refreshUI();
+      syncToCloud();
+      showToast("મેગેઝિન અંક લાઈવ પ્રકાશિત થઈ ગયો!", "success");
+    }
+
+    function deleteIssue(id) {
+      cloudData.issues = cloudData.issues.filter(function(i) { return i.id !== id; });
+      refreshUI();
+      syncToCloud();
+      showToast("અંક ડિલીટ કરવામાં આવ્યો.", "primary");
+    }
+
+    function handleAdminSocialSubmit(e) {
+      if (e) e.preventDefault();
+      cloudData.socialLinks = {
+        instagram: document.getElementById("adm-insta-url").value.trim(),
+        telegram: document.getElementById("adm-tele-url").value.trim(),
+        whatsapp: document.getElementById("adm-wa-url").value.trim()
+      };
+      applySocialLinksToDOM();
+      syncToCloud();
+      showToast("સોશિયલ મીડિયા લિંક્સ લાઈવ સેવ થઈ ગઈ!", "success");
+    }
+
+    function toggleMsgRead(id) {
+      var m = cloudData.messages.find(function(x) { return x.id === id; });
+      if (m) m.read = !m.read;
+      renderAdmin();
+      syncToCloud();
+    }
+
+    function deleteMsg(id) {
+      cloudData.messages = cloudData.messages.filter(function(x) { return x.id !== id; });
+      renderAdmin();
+      syncToCloud();
+    }
+
+    function openModal(id) {
+      var m = document.getElementById(id);
+      if (m) {
+        m.classList.remove("hidden");
+        m.classList.add("flex");
+      }
+    }
+
+    function closeModal(id) {
+      var m = document.getElementById(id);
+      if (m) {
+        m.classList.add("hidden");
+        m.classList.remove("flex");
+      }
+    }
+
+    // Boot Immediately (100% Synchronous, Zero Broken States)
+    applyTheme();
+    switchTab("home");
+    initRealtimeCloud();
+    setTimeout(checkUrlParams, 300);
+  </script>
+</body>
+</html>
